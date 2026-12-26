@@ -36,7 +36,9 @@ python -m pytest tests -q
 
 - длительность: 1 мин 52 сек;
 - 1920×1020, H.264/AAC, 30 fps, 7,7 МБ;
-- это сжатая копия исходной записи 89 МБ; оригинал не изменялся.
+- это сжатая копия исходной записи 89 МБ; оригинал не изменялся и доступен
+  [в GitHub Release v1.0-demo](https://github.com/OrderIQ/dipsink-ai-report/releases/tag/v1.0-demo)
+  файлом `dipsink-ai-report-screencast-original.mp4`.
 
 ## Что в репозитории
 
