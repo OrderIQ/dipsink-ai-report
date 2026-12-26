@@ -17,6 +17,7 @@ import io
 import json
 import re
 from collections import defaultdict
+from pathlib import Path
 from statistics import mean
 
 
@@ -39,47 +40,8 @@ SYSTEM_PROMPT = (
 )
 
 
-# Тот же CSV, что лежит в data/sales.csv. Он встроен в однофайловую автоматизацию:
-# в песочнице OrderIQ нет доступа к файлам репозитория. Для другого набора данных
-# можно передать params["csv"] с таким же заголовком.
-SAMPLE_CSV = """DATE,SKU,PRODUCT,ORDERS,REVENUE,ADS,STOCK
-2026-12-24,LAMP-01,Настольная лампа Nord,42,31500,2900,310
-2026-12-24,MUG-12,Кружка керамическая Утро,18,6120,1450,40
-2026-12-24,TOWEL-03,Полотенце махровое Мягкое,65,13650,600,1200
-2026-12-24,SHELF-04,Полка настенная Лофт,12,15480,2200,95
-2026-12-24,PILLOW-05,Подушка декоративная Осень,28,19320,2100,420
-2026-12-24,VASE-06,Ваза керамическая Волна,22,11880,1900,230
-2026-12-24,BLANKET-07,Плед флисовый Тепло,16,19040,1800,400
-2026-12-24,KITCHEN-08,Набор кухонных полотенец,31,13020,0,450
-2026-12-24,CANDLE-09,Свеча ароматическая Хвоя,25,11250,700,210
-2026-12-24,BASKET-10,Корзина для хранения Дом,14,8680,800,160
-2026-12-24,CLOCK-11,Часы настенные Минимал,9,8010,1300,90
-2026-12-24,PLANT-12,Кашпо для растений Сад,20,9800,500,200
-2026-12-25,LAMP-01,Настольная лампа Nord,38,28500,2800,272
-2026-12-25,MUG-12,Кружка керамическая Утро,14,4760,1380,26
-2026-12-25,TOWEL-03,Полотенце махровое Мягкое,71,14910,650,1129
-2026-12-25,SHELF-04,Полка настенная Лофт,15,19350,2400,80
-2026-12-25,PILLOW-05,Подушка декоративная Осень,29,20010,2200,391
-2026-12-25,VASE-06,Ваза керамическая Волна,20,10800,2050,210
-2026-12-25,BLANKET-07,Плед флисовый Тепло,25,29750,2400,375
-2026-12-25,KITCHEN-08,Набор кухонных полотенец,30,12600,0,419
-2026-12-25,CANDLE-09,Свеча ароматическая Хвоя,13,5850,2200,197
-2026-12-25,BASKET-10,Корзина для хранения Дом,15,9300,850,145
-2026-12-25,CLOCK-11,Часы настенные Минимал,8,7120,1350,81
-2026-12-25,PLANT-12,Кашпо для растений Сад,21,10290,550,179
-2026-12-26,LAMP-01,Настольная лампа Nord,34,25500,2750,238
-2026-12-26,MUG-12,Кружка керамическая Утро,9,3060,1150,17
-2026-12-26,TOWEL-03,Полотенце махровое Мягкое,78,16380,700,1051
-2026-12-26,SHELF-04,Полка настенная Лофт,11,14190,2500,69
-2026-12-26,PILLOW-05,Подушка декоративная Осень,30,20700,2300,361
-2026-12-26,VASE-06,Ваза керамическая Волна,21,11340,2200,189
-2026-12-26,BLANKET-07,Плед флисовый Тепло,34,40460,2800,341
-2026-12-26,KITCHEN-08,Набор кухонных полотенец,29,12180,0,389
-2026-12-26,CANDLE-09,Свеча ароматическая Хвоя,24,10800,750,173
-2026-12-26,BASKET-10,Корзина для хранения Дом,13,8060,900,132
-2026-12-26,CLOCK-11,Часы настенные Минимал,7,6230,1400,74
-2026-12-26,PLANT-12,Кашпо для растений Сад,22,10780,600,157
-"""
+# Встроенного набора данных здесь нет: CSV приходит в params["csv"].
+# В чате содержимое sales.csv берётся из загруженного пользователем документа.
 
 _DEFAULT_FOCUS = (
     "Сначала разберите критические позиции: там сошлись реклама, остаток и падение "
@@ -415,9 +377,29 @@ def _send_telegram(ctx, chat: str, text: str) -> str:
 def run(ctx, params) -> dict:
     """Точка входа автоматизации OrderIQ."""
     params = params if isinstance(params, dict) else {}
-    csv_text = str(params.get("csv") or "").strip() or SAMPLE_CSV
+    csv_text = str(params.get("csv") or "").strip()
+    # Ежедневный запуск по расписанию не несёт тело документа из чата: берём
+    # последний CSV, который пользователь загрузил и передал в ручном запуске.
+    # Это не встроенный набор — данных в коде нет; источник только документ.
+    if not csv_text and hasattr(ctx, "state"):
+        try:
+            csv_text = str(ctx.state.get("last_csv") or "").strip()
+        except Exception as exc:  # noqa: BLE001
+            if hasattr(ctx, "log"):
+                ctx.log(f"state.get(last_csv) недоступен: {type(exc).__name__}: {exc}")
+    if not csv_text:
+        raise ValueError(
+            "CSV не передан. Передай содержимое загруженного файла sales.csv "
+            "в params['csv'] (строка CSV с заголовком DATE,SKU,PRODUCT,ORDERS,REVENUE,ADS,STOCK)."
+        )
     rows = parse_csv(csv_text)
     facts = build_facts(rows)
+    if hasattr(ctx, "state"):
+        try:
+            ctx.state.set("last_csv", csv_text)
+        except Exception as exc:  # noqa: BLE001
+            if hasattr(ctx, "log"):
+                ctx.log(f"state.set(last_csv) недоступен: {type(exc).__name__}: {exc}")
     target = str(params.get("telegram_chat") or "me").strip() or "me"
     send_telegram = _truthy(params.get("send_telegram"), True)
     force = _truthy(params.get("force"), False)
@@ -496,7 +478,8 @@ def run(ctx, params) -> dict:
 
 
 if __name__ == "__main__":
-    sample_facts = build_facts(parse_csv(SAMPLE_CSV))
+    local_csv = (Path(__file__).resolve().parent / "data" / "sales.csv").read_text(encoding="utf-8")
+    sample_facts = build_facts(parse_csv(local_csv))
     print(json.dumps(build_llm_facts(sample_facts), ensure_ascii=False, indent=2))
     print()
     print(render_message(sample_facts, _DEFAULT_FOCUS))

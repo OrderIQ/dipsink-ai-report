@@ -12,11 +12,14 @@ sys.path.insert(0, str(ROOT))
 
 import automation as report  # noqa: E402
 
+CSV_TEXT = (ROOT / "data" / "sales.csv").read_text(encoding="utf-8")
 
-def test_embedded_csv_matches_repository_data() -> None:
-    csv_path = ROOT / "data" / "sales.csv"
-    assert report.SAMPLE_CSV.strip() == csv_path.read_text(encoding="utf-8").strip()
-    assert len(report.parse_csv(report.SAMPLE_CSV)) == 36
+
+def test_repository_csv_is_valid_and_has_no_embedded_copy_in_automation() -> None:
+    assert len(report.parse_csv(CSV_TEXT)) == 36
+    source = (ROOT / "automation.py").read_text(encoding="utf-8")
+    assert "SAMPLE_CSV" not in source
+    assert "2026-12-24,LAMP-01" not in source
 
 
 def test_prompt_file_matches_automation_system_prompt() -> None:
@@ -25,7 +28,7 @@ def test_prompt_file_matches_automation_system_prompt() -> None:
 
 
 def test_sample_facts_and_signals() -> None:
-    facts = report.build_facts(report.parse_csv(report.SAMPLE_CSV))
+    facts = report.build_facts(report.parse_csv(CSV_TEXT))
     assert facts["report_date"] == "2026-12-26"
     assert facts["totals"]["orders"] == 312
     assert facts["totals"]["revenue"] == 179680
@@ -112,7 +115,7 @@ class FakeCtx:
 
 def test_run_sends_report_uses_valid_llm_focus_and_deduplicates() -> None:
     ctx = FakeCtx("Сначала проверьте критичную позицию, затем пополните остатки.")
-    result = report.run(ctx, {"send_telegram": True, "force": True})
+    result = report.run(ctx, {"csv": CSV_TEXT, "send_telegram": True, "force": True})
     assert result["ok"] is True
     assert result["telegram_sent"] is True
     assert result["critical"] == 1
@@ -125,14 +128,14 @@ def test_run_sends_report_uses_valid_llm_focus_and_deduplicates() -> None:
     assert ctx.llm_calls and "Факты для утренней сводки" in ctx.llm_calls[0]["prompt"]
     assert ctx.state.data["last_sent_date"] == "2026-12-26"
 
-    again = report.run(ctx, {"send_telegram": True})
+    again = report.run(ctx, {"csv": CSV_TEXT, "send_telegram": True})
     assert again["skipped"] is True
     assert len(ctx.calls) == 1, "повтор того же дня не должен отправляться"
 
 
 def test_run_falls_back_when_llm_adds_numbers() -> None:
     ctx = FakeCtx("1. Срочно снизьте рекламу на 37%.")
-    result = report.run(ctx, {"send_telegram": True, "force": True})
+    result = report.run(ctx, {"csv": CSV_TEXT, "send_telegram": True, "force": True})
     assert result["ok"] is True
     assert result["llm_focus"] is False
     assert "Главное: Сначала разберите критические позиции" in ctx.calls[0][1]["text"]
@@ -143,3 +146,23 @@ def test_parse_csv_reports_format_errors() -> None:
         report.parse_csv("DATE,SKU\n2026-12-26,X")
     with pytest.raises(ValueError, match="CSV пуст"):
         report.parse_csv("DATE,SKU,PRODUCT,ORDERS,REVENUE,ADS,STOCK\n")
+
+
+def test_run_requires_csv_parameter() -> None:
+    """Встроенного набора нет: без CSV автоматизация не должна молча работать."""
+    ctx = FakeCtx("Не нужен.")
+    with pytest.raises(ValueError, match="CSV не передан"):
+        report.run(ctx, {"send_telegram": True})
+
+
+def test_scheduled_run_reuses_last_uploaded_csv_from_state() -> None:
+    """После ручного запуска с документом cron может использовать последний CSV из state."""
+    ctx = FakeCtx("Сначала проверьте рекламу, затем остатки.")
+    first = report.run(ctx, {"csv": CSV_TEXT, "send_telegram": False, "force": True})
+    assert first["ok"] is True
+    assert ctx.state.data["last_csv"].startswith("DATE,SKU,PRODUCT")
+    # имитация cron: params пустые, но last_csv уже сохранён
+    scheduled = report.run(ctx, {})
+    assert scheduled["ok"] is True
+    assert scheduled["telegram_sent"] is True
+    assert len(ctx.calls) == 1
