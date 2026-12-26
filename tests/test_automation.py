@@ -125,6 +125,7 @@ def test_run_sends_report_uses_valid_llm_focus_and_deduplicates() -> None:
     assert args["chat"] == "me"
     assert "37,6%" in args["text"]
     assert "Сначала проверьте критичную позицию" in args["text"]
+    assert result["message"] == args["text"]
     assert ctx.llm_calls and "Факты для утренней сводки" in ctx.llm_calls[0]["prompt"]
     assert ctx.state.data["last_sent_date"] == "2026-12-26"
 

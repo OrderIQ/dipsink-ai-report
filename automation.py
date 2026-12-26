@@ -474,6 +474,9 @@ def run(ctx, params) -> dict:
         "critical": facts["critical_count"],
         "telegram_sent": sent,
         "llm_focus": bool(focus),
+        # Возвращаем готовый текст, чтобы агент чата цитировал точные числа,
+        # а не пересказывал их по памяти.
+        "message": message,
     }
 
 
